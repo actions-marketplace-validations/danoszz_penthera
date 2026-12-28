@@ -267,7 +267,7 @@ export async function runScanWizard() {
  * The Action pin, by commit SHA: the newest tagged release (the one before, while a
  * release is prepared). Update after tagging: git rev-parse vX.Y.Z^{commit}.
  */
-export const ACTION_PIN = Object.freeze({ tag: "v2.3.2", sha: "f7dee0f4adef277e781cc0bd9c3902a2e6d1f4c4" });
+export const ACTION_PIN = Object.freeze({ tag: "v2.6.1", sha: "ef6c10dca423132786acd07d3fdedae50fdc8635" });
 /** The agents workflow runs this version with npx. */
 const RUNNING_VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf-8")).version;
 
@@ -557,6 +557,10 @@ export function summaryMarkdown(results, top, ctx) {
   return L.join("\n");
 }
 
+// How long to wait for piped answers when nothing comes. A dry run changes nothing, so it moves on sooner.
+const IDLE_MS = 10_000;
+const DRY_IDLE_MS = 2_000;
+
 /**
  * `penthera init [--yes] [--dry-run]`.
  * @returns {Promise<number>} exit code: 0 done, 2 bad usage
@@ -582,7 +586,13 @@ export async function runInit(argv, { version = pkg.version } = {}) {
   const auto = opts.yes;
   const dry = opts["dry-run"];
   const cwd = process.cwd();
-  if (!auto) await initPrompt();
+  if (!auto) {
+    const { answered } = await initPrompt({ idleMs: dry ? DRY_IDLE_MS : IDLE_MS });
+    if (!answered && !dry) {
+      printError("The answers did not come, or the input never ended, and there is no terminal to ask in. Nothing was changed. Run `penthera init --yes` for the safe defaults, or `penthera init --dry-run` to see them first.");
+      return 2;
+    }
+  }
   const yesNo = (q, def) => (auto ? Promise.resolve(def) : confirm(`  ${cyan(">")} ${q}`, def));
 
   out(logo("set up Penthera in this project: detect, check, set up"));
@@ -627,7 +637,12 @@ export async function runInit(argv, { version = pkg.version } = {}) {
     out(`    ${"Summary".padEnd(13)} ${dim(`→ ${join(relDir, "summary.md")}, summary.json`)}`);
   } else {
     out(`  ${bold(`Running ${plural(checks.length, "check")}`)}  ${dim(ctx.offline ? "(offline)" : "(online)")}`);
-    mkdirSync(dir, { recursive: true });
+    // A folder that can't be made (read-only, no permission) ends the run with a clear line,
+    // not a stack trace (issue 341).
+    try { mkdirSync(dir, { recursive: true }); } catch (e) {
+      printError(`could not create ${dir}: ${e.code || e.message}. Run penthera init in a folder you can write to.`);
+      return 1;
+    }
     for (const id of checks) {
       const label = AREAS[id].label;
       const r = { id, label, command: hintCommand(AREAS[id].cmd(ctx)) };
@@ -730,12 +745,18 @@ export async function runInit(argv, { version = pkg.version } = {}) {
   if (found.reportsIgnored) skip(".gitignore: reports/ is already ignored");
   else if (isSymlink(inside(root, ".gitignore"))) skip(".gitignore: it is a symlink, left as is");
   else if (await yesNo("Add reports/ to .gitignore so scan output is never committed?", true)) {
+    let failed = null;
     if (!dry) {
       const gi = inside(root, ".gitignore");
-      const prev = existsSync(gi) ? readFileSync(gi, "utf-8") : "";
-      appendFileSync(gi, `${prev && !prev.endsWith("\n") ? "\n" : ""}${prev ? "\n" : ""}# Penthera scan reports\nreports/\n`);
+      // A folder that can't be written (read-only, no permission) skips this step with a
+      // reason instead of a stack trace (issue 341).
+      try {
+        const prev = existsSync(gi) ? readFileSync(gi, "utf-8") : "";
+        appendFileSync(gi, `${prev && !prev.endsWith("\n") ? "\n" : ""}${prev ? "\n" : ""}# Penthera scan reports\nreports/\n`);
+      } catch (e) { failed = e.code || e.message; }
     }
-    did(`${dry ? "add" : "Added"} reports/ to .gitignore`);
+    if (failed) skip(`.gitignore: could not write it (${failed}), left as is`);
+    else did(`${dry ? "add" : "Added"} reports/ to .gitignore`);
   }
 
   // Fix loop (never in --yes)

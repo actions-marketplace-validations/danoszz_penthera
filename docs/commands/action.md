@@ -14,15 +14,18 @@ pull requests, a scan step in your own workflow, and the
 
 ```yaml
 - name: "Penthera: your open-source cyber security agent"
-  uses: danoszz/penthera@9b67e8dce0267e587deb5ccebd5ffa7a15235806 # v2.4.0
+  uses: danoszz/penthera@ef6c10dca423132786acd07d3fdedae50fdc8635 # v2.6.1
   with:
-    mode: deps        # deps | agents | scan (scan also needs url:)
+    mode: deps        # all | deps | agents | scan (scan also needs url:)
     fail-on: none     # none | high | critical
 ```
 
+`mode: all` runs `penthera <path>`: your code, packages and AI tool setup in
+one check, from 2.6.0. It has no pull request comment; `mode: deps` has one.
+
 Pin the action to a release commit SHA, not a tag: a tag can be moved, a
 commit cannot. Find the SHA for a release with
-`git ls-remote https://github.com/danoszz/penthera refs/tags/v2.4.0`.
+`git ls-remote https://github.com/danoszz/penthera refs/tags/v2.6.1`.
 
 The action's name contains a colon, so a `name:` line that holds it needs
 quotes. The snippet on the GitHub Marketplace page may print the name without
@@ -77,7 +80,7 @@ SARIF to code scanning. Copy it into `.github/workflows/`, or let
 `penthera init` write it when the repo has agent config. The step it runs:
 
 ```yaml
-- run: npx --yes penthera@2.4.0 agents "$GITHUB_WORKSPACE" --sarif "$RUNNER_TEMP/penthera-agents.sarif"
+- run: npx --yes penthera@2.6.1 agents "$GITHUB_WORKSPACE" --sarif "$RUNNER_TEMP/penthera-agents.sarif"
 ```
 
 The rules that [`penthera agents`](agents.md#rules-for-auto-run-registries-and-environment)
@@ -106,7 +109,7 @@ with the step's environment before the action can mask it
 
 Pin the Penthera version, so every run is checked by the same rules, and use
 `--baseline` for counts of what is new, or `--baseline ... -q` to report and
-gate on new findings only. `penthera --repo .`
+gate on new findings only. `penthera .`, `penthera --repo .`
 and `penthera deps` exit 1 on high or critical findings, so either works as a
 gate. `penthera deps` exits 2 when it could not read a dependency input, so
 treat any nonzero exit as a failed check.

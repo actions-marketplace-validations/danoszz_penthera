@@ -22,10 +22,17 @@ import { frameworkAdvisoriesForRepo } from "../lib/whitebox/framework-advisories
 import { scanPublicEnv } from "../lib/whitebox/public-env.js";
 import { scanServerActions } from "../lib/whitebox/server-actions.js";
 import { scanMissingChecks } from "../lib/whitebox/missing-checks.js";
+import { scanCronRoutes } from "../lib/whitebox/cron-routes.js";
 import { scanSessionAuth } from "../lib/whitebox/session-auth.js";
+import { scanCryptoInventory } from "../lib/whitebox/crypto-inventory.js";
+import { scanXxe } from "../lib/whitebox/xxe.js";
 import { buildCoverage } from "../lib/coverage.js";
 import { readRepoFile, isRefused } from "../lib/fs-safe.js";
+import { whyAndFix } from "../lib/text-encoding.js";
 import { probeRepoDetailed, findingKey } from "../lib/fix/index.js";
+
+/** A Next.js App Router route file: every exported handler is a public entry point. */
+const NEXT_ROUTE_FILE = /(?:^|\/)api\/(?:.*\/)?route\.[cm]?[jt]s$/;
 
 /** Source and config files the route scan reads are capped at 5 MiB. */
 const SOURCE_MAX_BYTES = 5 * 1024 * 1024;
@@ -39,8 +46,8 @@ function append(target, items) {
   for (const item of items) target.push(item);
 }
 
-/** A file the route scan would have read but refused: a link out, a device, a FIFO, too large. */
-function refusedFileFinding(e, repoPath) {
+/** A file a check would have read but refused: a link out, a device, a FIFO, UTF-16, too large. */
+export function refusedFileFinding(e, repoPath) {
   const name = relative(resolve(repoPath), resolve(repoPath, e.path)).split(sep).join("/") || e.path;
   if (e.partial) {
     return {
@@ -53,10 +60,11 @@ function refusedFileFinding(e, repoPath) {
       source: "repo-scan",
     };
   }
+  const { why, fix } = whyAndFix(e.reason);
   return {
     severity: "info",
     title: `File not read: ${name}`,
-    description: `\`${name}\` was not read because ${e.reason}, so what it holds was not checked. The scan is incomplete and exits 2. Make it a regular file inside the project.`,
+    description: `\`${name}\` was not read because ${why}, so what it holds was not checked. The scan is incomplete and exits 2. ${fix}`.trim(),
     url: name,
     file: name,
     category: "config",
@@ -209,7 +217,9 @@ export async function scanRepo(repoPath, opts = {}) {
 
   // ── Phase 1b: Runtime pins (Dockerfile, .tool-versions, ...) vs advisories
   progress("Checking pinned runtime versions against advisories...");
-  append(result.findings, runtimeAdvisoriesForRepo(repoPath));
+  const refusedPins = [];
+  append(result.findings, runtimeAdvisoriesForRepo(repoPath, { refused: refusedPins }));
+  for (const e of refusedPins) noteRefused(e);
   result.executedProbes.push("runtime-advisories");
 
   // A file one of the checks below had to read but refused (a link out, a
@@ -244,6 +254,7 @@ export async function scanRepo(repoPath, opts = {}) {
   progress("Checking webhooks, tokens and client-chosen values...");
   const refusedChecks = [];
   for (const f of scanMissingChecks(repoPath, { refused: refusedChecks, ignoredDirs: ignored?.dirs })) result.findings.push(f);
+  for (const f of scanCronRoutes(repoPath, { refused: refusedChecks })) result.findings.push(f);
   nameRefused(refusedChecks);
   result.executedProbes.push("missing-checks");
   // ── Phase 1b6: Middleware without a session check, credentials in URLs,
@@ -253,6 +264,20 @@ export async function scanRepo(repoPath, opts = {}) {
   for (const f of scanSessionAuth(repoPath, { refused: refusedSession, ignoredDirs: ignored?.dirs })) result.findings.push(f);
   nameRefused(refusedSession);
   result.executedProbes.push("session-auth");
+  // ── Phase 1b7: crypto inventory (short RSA keys, SHA-1/MD5 signatures,
+  // classical key exchange, TLS groups pinned without a post-quantum hybrid)
+  progress("Taking a crypto inventory (post-quantum readiness)...");
+  const refusedCrypto = [];
+  for (const f of scanCryptoInventory(repoPath, { refused: refusedCrypto, ignoredDirs: ignored?.dirs })) result.findings.push(f);
+  nameRefused(refusedCrypto);
+  result.executedProbes.push("crypto-inventory");
+
+  // ── Phase 1b8: XML parsers that load external entities (XXE) ──
+  progress("Checking XML parsers for external entities...");
+  const refusedXxe = [];
+  for (const f of scanXxe(repoPath, { refused: refusedXxe, ignoredDirs: ignored?.dirs })) result.findings.push(f);
+  nameRefused(refusedXxe);
+  result.executedProbes.push("xxe");
 
   // ── Phase 1c: Code-execution sinks (all server code, not just routes) ──
   progress("Looking for eval, vm and exec sinks...");
@@ -270,7 +295,9 @@ export async function scanRepo(repoPath, opts = {}) {
 
   // ── Phase 1d: GitHub Actions workflows (.github/workflows) ────────────
   progress("Checking GitHub Actions workflows...");
-  append(result.findings, scanWorkflows(repoPath));
+  const refusedWorkflows = [];
+  append(result.findings, scanWorkflows(repoPath, { refused: refusedWorkflows }));
+  nameRefused(refusedWorkflows);
   result.executedProbes.push("ci-workflows");
 
   // Files a check would have read but refused: one info finding per file, and
@@ -456,7 +483,13 @@ export async function scanRepo(repoPath, opts = {}) {
       const severity = sevMap[name] || "medium";
       // A sink finding stands in for the route's only if it says as much, or a real bug would lose its severity.
       if (sinks.has(key) && SEVERITIES.indexOf(sinks.get(key).severity) <= SEVERITIES.indexOf(severity)) {
-        perFile.set(key, { sink: sinks.get(key), routes: new Set([route.url]) });
+        const sink = sinks.get(key);
+        // Nor its confidence. The sink scan now reads App Router route files, which 2.4.0 left
+        // to this check alone, and it calls a sink whose input it cannot trace (a handler's
+        // `params`) a possible match. Every handler in such a file is an entry point, so the
+        // finding keeps the likely match the route check gave it (final review of 2.5.0).
+        if (NEXT_ROUTE_FILE.test(file) && sink.confidence === "potential") sink.confidence = "likely";
+        perFile.set(key, { sink, routes: new Set([route.url]) });
         continue;
       }
       const finding = {

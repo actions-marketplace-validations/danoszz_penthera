@@ -32,7 +32,7 @@ software. The metadata are in [CITATION.cff](https://github.com/danoszz/penthera
 renders as "Cite this repository".
 
 ```text
-van der Zwaag, D. (2026). Penthera: An offline security scanner for web apps and AI-built code (Version 2.4.0) [Computer software]. https://github.com/danoszz/penthera
+van der Zwaag, D. (2026). Penthera: An offline security scanner for web apps and AI-built code (Version 2.6.1) [Computer software]. https://github.com/danoszz/penthera
 ```
 
 ```bibtex
@@ -40,7 +40,7 @@ van der Zwaag, D. (2026). Penthera: An offline security scanner for web apps and
   author  = {van der Zwaag, Daan},
   title   = {Penthera: An Offline Security Scanner for Web Apps and {AI}-Built Code},
   year    = {2026},
-  version = {2.4.0},
+  version = {2.6.1},
   license = {MIT},
   url     = {https://github.com/danoszz/penthera}
 }
@@ -162,8 +162,8 @@ flowchart LR
     style OPT fill:none,stroke:#0000ed,stroke-width:2px,stroke-dasharray:6 4
 ```
 
-- The default URL scan sends no attack payloads: `GET` and `OPTIONS`, plus one
-  `POST /api/login` with invalid credentials. `--profile quick` sends no login
+- The default URL scan sends no attack payloads: `GET` and `OPTIONS`, one
+  GraphQL schema query, and one `POST /api/login` with invalid credentials. `--profile quick` sends no login
   request. See [Non-destructive by default](#non-destructive-by-default).
 - `--deep`, `--fuzz` and `--adaptive` need a confirmation bound to the
   hostname, or `--confirm-target <host>` in CI, and run at 10 requests per
@@ -341,14 +341,17 @@ usually a local `.env`, is still reported, but at `low` and marked
 `localOnly`, because it is never committed. A committed key keeps its rule's
 severity.
 
-Code-execution sinks are looked for in every server code file, not only in
-recognized route handlers: `eval` and `new Function` with a non-constant
+Code-execution sinks are looked for in every server code file (JavaScript,
+TypeScript and, since 2.6, Python), not only in recognized route handlers: `eval` and `new Function` with a non-constant
 argument, `node:vm` calls, and `child_process` `exec`/`execSync`. A taint-lite
 pass marks request data (`req.body`, `req.query`, `req.params`, headers,
 cookies, uploaded files, and those fields destructured from the request) and
 every variable assigned from an expression that uses it, within one file. It
-has no call graph, scopes or sanitizers, so `likely` means "derived from the
-request", not "exploitable". A sink whose arguments carry request data is
+has no call graph and no general sanitizer model, so `likely` means "derived
+from the request", not "exploitable". A few narrowing patterns (an exact-match
+allowlist, an anchored word list, a choice between literals, a number) lower a
+sink to an `info` note when two separate checks agree; see
+[scan](commands/scan.md#coverage-what-a-repo-scan-read). A sink whose arguments carry request data is
 `likely`; an `eval` of a value Penthera cannot trace is `potential`. A `vm`
 call or a shell command without request data is not reported, since build
 scripts and CLIs build commands from their own constants all the time. Tests,
@@ -619,10 +622,27 @@ fool a naive scanner. Writing it exposed one real flaw in the decoy itself: a
 ## Non-destructive by default
 
 The `quick` and `standard` profiles send only requests a normal browser or API
-client would send: `GET` and `OPTIONS`, plus, in `standard`, one `POST
-/api/login` with invalid credentials and no payload (`quick` sends no login
-request). They do not send attack payloads, create or modify data, or exploit
-anything they find.
+client would send: `GET` and `OPTIONS`, one `POST` to `/graphql` that asks for
+the schema, and, in `standard`, one `POST /api/login` with invalid credentials
+and no payload (`quick` sends no login request). They do not send attack
+payloads or exploit anything they find.
+
+The HTTP client enforces this for every check (`src/utils/http.js`): a default
+scan refuses any other `POST` and every `PUT`, `PATCH` and `DELETE`. Some apps
+also act on a plain `GET`, such as a cron job. So a default scan doesn't guess
+addresses with an action in their name (`src/utils/action-path.js`), doesn't
+visit the ones it reads in the app's OpenAPI file, `robots.txt` or scripts or,
+with `--recon`, in public archives. The report counts those and names up to
+five, and the JSON report lists up to 50. A finding from an older report whose
+route or parameter was left out counts as not checked again, not as resolved.
+This goes by the name and it isn't a wall: an app that
+changes data on a `GET` with another name still does so when the scan visits
+it, the address you give is always visited, and a redirect your app sends is
+followed as a browser would. `--deep`, `--fuzz` and `--adaptive` do visit such
+routes. Prefer a
+staging copy. Up to 2.6.0 the scan didn't have this limit, and it sent the
+`PUT`, `PATCH` and `DELETE` requests an app's OpenAPI file listed on routes
+with an id.
 
 Payload-based testing (`--deep`, `--fuzz`, `--adaptive`, `--all`, or
 `--profile deep`) is opt-in, and it does not start without a confirmation

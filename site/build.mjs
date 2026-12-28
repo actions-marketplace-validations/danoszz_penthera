@@ -28,6 +28,7 @@ import { verifyWithSigners } from "../lib/rules/sshsig.js";
 import { COUNTS, totalRules } from "../scripts/docs-numbers.mjs";
 import { agentFiles, docPages, fill, REPO } from "./agents.mjs";
 import { jsonLd } from "./agent-ready.mjs";
+import { skillIndexFiles } from "./skill-index.mjs";
 import { landingPages, landingHtml, landingMarkdown } from "./landing.mjs";
 import { termsPage, docPage } from "./terms.mjs";
 import { publicBenchHtml } from "./public-bench.mjs";
@@ -575,7 +576,7 @@ export async function buildSite({ out = join(SITE, "dist"), engine, blogDir = jo
   // /trust: how Penthera itself is built and released, from docs/trust.md.
   writeFileSync(join(OUT, "trust.html"), docPage(ROOT, {
     file: "trust.md", slug: "trust", eyebrow: "Trust", styles, foot,
-    description: "How Penthera is built, released and run: npm provenance, one dependency, public checks, no telemetry. Links you can verify.",
+    description: "How Penthera is built, released and run: npm provenance, no runtime dependencies, public checks, no telemetry. Links you can verify.",
   }));
   // Landing pages, one search question each (site/pages/, site/landing.mjs).
   for (const p of landingPages(SITE)) {
@@ -622,6 +623,12 @@ export async function buildSite({ out = join(SITE, "dist"), engine, blogDir = jo
     writeFileSync(join(OUT, f), text);
   }
 
+  // The Agent Skill at its well-known address (site/skill-index.mjs).
+  for (const [f, body] of Object.entries(skillIndexFiles(ROOT))) {
+    mkdirSync(dirname(join(OUT, f)), { recursive: true });
+    writeFileSync(join(OUT, f), body);
+  }
+
   // The hub: one template, three real pages (site/news.mjs).
   {
     const script = `/hub.js?v=${hash(readFileSync(join(OUT, "hub.js")))}`;
@@ -650,6 +657,16 @@ export async function buildSite({ out = join(SITE, "dist"), engine, blogDir = jo
     const url = "/" + f.replace(/\\/g, "/").replace(/(^|\/)index\.html$/, "").replace(/\.html$/, "");
     const html = readFileSync(join(OUT, f), "utf8");
     writeFileSync(join(OUT, f), stickers(smart(html), url).replace(/<main\b/, `${siteRail({ url: url === "/" ? "/" : url.replace(/\/$/, ""), stars: values.STARS, blog: posts.published.length > 0 })}\n$&`));
+  }
+
+  // /beta: the sign-up page of Safety Sanctuary. One full screen of its own, so
+  // it comes after the rail and has no footer. Nothing links it until it opens.
+  {
+    const src = (f) => readFileSync(join(SITE, "beta", f), "utf8");
+    writeFileSync(join(OUT, "beta.css"), src("beta.css"));
+    writeFileSync(join(OUT, "beta.js"), `const SEA=${JSON.stringify(src("sea.wgsl"))},DRAW=${JSON.stringify(src("draw.wgsl"))};\n${src("app.js")}`);
+    writeFileSync(join(OUT, "beta.html"), fill(src("page.html"), values, "beta/page.html")
+      .replace(/(href|src)="\/(beta\.(?:css|js))"/g, (m, attr, f) => `${attr}="/${f}?v=${hash(readFileSync(join(OUT, f)))}"`));
   }
 
   const total = readdirSync(OUT, { recursive: true }).map((f) => join(OUT, f)).filter((f) => statSync(f).isFile()).reduce((n, f) => n + statSync(f).size, 0);

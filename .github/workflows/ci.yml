@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -47,16 +47,38 @@ jobs:
       - name: Test suite
         run: npm test
 
+      # No finding the base branch reports may be gone or lower on this one: the rule
+      # corpus, with look-alike decoys, through both scanners (scripts/ci/findings-gate.mjs).
+      # The branch name reaches the shell as an environment variable, never as script text.
+      - name: Findings gate (nothing the base reports is lost)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          npm run findings:gate
+
+      # npm test runs the timing check in its quick form. For the scanners this pull request
+      # changes, run the long form too: every rule word on its own, about a minute per scanner.
+      - name: Timing check, every word, for changed scanners
+        if: github.event_name == 'pull_request' && matrix.node-version == 22
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          changed=$(git diff --name-only "origin/$BASE_REF" HEAD -- lib | paste -sd, -)
+          if [ -z "$changed" ]; then echo "No scanner source changed."; exit 0; fi
+          PENTHERA_TIMING_FULL="$changed" npx vitest run tests/rule-timing.test.js
+
       - name: Versions are in sync
         run: |
           PKG=$(node -p "require('./package.json').version")
           PLUGIN=$(node -p "require('./.claude-plugin/plugin.json').version")
-          DIRPLUGIN=$(node -p "require('./plugin/.claude-plugin/plugin.json').version")
+          CLIPLUGIN=$(node -p "require('./plugin-cli/.claude-plugin/plugin.json').version")
           MARKET=$(node -p "require('./.claude-plugin/marketplace.json').metadata.version")
           SKILL=$(sed -n 's/^  version: *//p' skills/penthera/SKILL.md | tr -d '"')
           LOCK=$(node -p "require('./package-lock.json').version")
-          echo "package=$PKG plugin=$PLUGIN plugin/=$DIRPLUGIN marketplace=$MARKET skill=$SKILL lock=$LOCK"
-          for v in "$PLUGIN" "$DIRPLUGIN" "$MARKET" "$SKILL" "$LOCK"; do
+          echo "package=$PKG plugin=$PLUGIN plugin-cli/=$CLIPLUGIN marketplace=$MARKET skill=$SKILL lock=$LOCK"
+          for v in "$PLUGIN" "$CLIPLUGIN" "$MARKET" "$SKILL" "$LOCK"; do
             [ "$v" = "$PKG" ] || { echo "Version drift: expected $PKG, found $v"; exit 1; }
           done
 
@@ -95,7 +117,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -149,7 +171,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -175,5 +197,5 @@ jobs:
             sleep 1
           done
           # Locally connect-src also has 'self', for the live check served in process.
-          curl -sI http://127.0.0.1:4173/ | grep -i "^content-security-policy: .*connect-src [^;]*https://penthera.org/_vercel/insights/ https://penthera.org/_vercel/speed-insights/ https://www.penthera.org/_vercel/insights/ https://www.penthera.org/_vercel/speed-insights/ https://penthera.org/api/check https://www.penthera.org/api/check;"
+          curl -sI http://127.0.0.1:4173/ | grep -i "^content-security-policy: .*connect-src [^;]*https://penthera.org/_vercel/insights/ https://penthera.org/_vercel/speed-insights/ https://www.penthera.org/_vercel/insights/ https://www.penthera.org/_vercel/speed-insights/ https://penthera.org/api/check https://www.penthera.org/api/check https://penthera.org/api/beta https://www.penthera.org/api/beta;"
           node bin/penthera.js http://127.0.0.1:4173 --offline --no-footer

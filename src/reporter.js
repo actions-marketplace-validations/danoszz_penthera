@@ -9,7 +9,7 @@ import { resolveWstgTags } from "../lib/owasp-wstg.js";
 import { referencesFor } from "../lib/references.js";
 import { formatDepsTerminal, uncheckedDeps } from "../lib/deps/report.js";
 import { describeCoverage } from "../lib/coverage.js";
-import { nothingClaim, notRead, siteUnread, SITE_NOT_READ } from "./report/unread.js";
+import { nothingClaim, notRead, siteUnread, SITE_NOT_READ, gapsText } from "./report/unread.js";
 import { firstScreen } from "./report/first-screen.js";
 import { hintCommand } from "./utils/invocation.js";
 import { giantsTerminalLines, foundByText } from "./report/giants.js";
@@ -93,6 +93,14 @@ export function printReport(raw, opts = {}) {
   w("");
 
   // TLS
+  if (result.tls && result.tls.notRead && !result.tls.protocol) {
+    w(`  ${c.dim(line())}`);
+    w(`  ${c.bold("TLS/SSL")}`);
+    w("");
+    w(`  Valid      ${c.red("no")}`);
+    w(`  Not read   ${c.dim(result.tls.notRead.join(", "))}`);
+    w("");
+  }
   if (result.tls && result.tls.protocol) {
     w(`  ${c.dim(line())}`);
     w(`  ${c.bold("TLS/SSL")}`);
@@ -100,10 +108,19 @@ export function printReport(raw, opts = {}) {
     const t = result.tls;
     w(`  Protocol   ${t.protocol === "TLSv1.3" ? c.green(t.protocol) : t.protocol}`);
     w(`  Cipher     ${t.cipher}`);
-    w(`  Issuer     ${t.issuer}`);
-    w(`  Subject    ${t.subject}`);
-    w(`  Expires    ${t.validTo?.slice(0, 10) || "unknown"} ${t.daysUntilExpiry != null ? c.dim(`(${t.daysUntilExpiry}d)`) : ""}`);
+    if (t.notRead?.includes("certificate")) {
+      w(`  Cert       ${c.dim("not read")}`);
+    } else {
+      w(`  Issuer     ${t.issuer}`);
+      w(`  Subject    ${t.subject}`);
+      w(`  Expires    ${t.validTo?.slice(0, 10) || (t.notRead?.includes("certificate dates") ? "not read" : "unknown")} ${t.daysUntilExpiry != null ? c.dim(`(${t.daysUntilExpiry}d)`) : ""}`);
+    }
     w(`  Valid      ${t.valid ? c.green("yes") : c.red("no" + (t.error ? `, ${t.error}` : ""))}`);
+    if (t.keyExchange) {
+      const k = t.keyExchange;
+      const label = k.status === "hybrid" ? c.green(`${k.group} (post-quantum hybrid)`) : k.status === "classical" ? `${k.group || "classical"} ${c.dim("(not quantum-ready yet)")}` : c.dim(`not checked: ${k.reason}`);
+      w(`  Key exch.  ${label}`);
+    }
     w("");
   }
 
@@ -394,6 +411,7 @@ export function printReport(raw, opts = {}) {
     else if (un) w(`  ${c.yellow(`${un.total - un.missing} of ${un.total} packages read`)}, nothing found in those (see above).`);
     else if (nothingToAssess(result)) w(`  ${c.yellow("Not checked")}: no agent config was read. See "Not read" above.`);
     else if (nothingClaim(result)) w(`  ${c.yellow("Not checked")}: ${nothingClaim(result)}`);
+    else if (result.brief?.gaps?.length) w(`  ${c.yellow("No findings")}${printable(gapsText(result.brief.gaps))}.`);
     else w(`  ${c.green("No findings")}.`);
     w("");
   }

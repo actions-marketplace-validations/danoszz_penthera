@@ -12,7 +12,7 @@ description: "penthera mcp runs Penthera as an MCP server."
 server. Your agent (Claude Code, Codex, GitHub Copilot, Cursor, Windsurf, Gemini CLI) starts it
 and calls its tools. It needs Node.js 22 or later.
 
-The commands below pin 2.4.0, so an update never reaches you unless you change the pin.
+The commands below pin 2.6.1, so an update never reaches you unless you change the pin.
 
 Always pin the version. An unpinned `npx penthera` runs whatever version is
 newest on npm each time your agent starts, which is the risk that
@@ -21,7 +21,7 @@ newest on npm each time your agent starts, which is the risk that
 ### Claude Code
 
 ```bash
-claude mcp add penthera -- npx -y penthera@2.4.0 mcp
+claude mcp add penthera -- npx -y penthera@2.6.1 mcp
 ```
 
 Add `--scope project` to write it to `.mcp.json` for the whole team. The
@@ -41,7 +41,7 @@ Inside a session, the same is `/plugin marketplace add danoszz/penthera` and
 ### Codex
 
 ```bash
-codex mcp add penthera -- npx -y penthera@2.4.0 mcp
+codex mcp add penthera -- npx -y penthera@2.6.1 mcp
 ```
 
 Or add it to `~/.codex/config.toml`:
@@ -49,7 +49,7 @@ Or add it to `~/.codex/config.toml`:
 ```toml
 [mcp_servers.penthera]
 command = "npx"
-args = ["-y", "penthera@2.4.0", "mcp"]
+args = ["-y", "penthera@2.6.1", "mcp"]
 ```
 
 Checked against [Codex's MCP docs](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
@@ -65,12 +65,12 @@ copilot plugin install penthera@penthera
 ```
 
 For the MCP tools in Copilot CLI, add the server in its MCP settings with the
-same `npx -y penthera@2.4.0 mcp` launch line.
+same `npx -y penthera@2.6.1 mcp` launch line.
 
 In VS Code, add the server to your user profile:
 
 ```bash
-code --add-mcp '{"name":"penthera","type":"stdio","command":"npx","args":["-y","penthera@2.4.0","mcp"]}'
+code --add-mcp '{"name":"penthera","type":"stdio","command":"npx","args":["-y","penthera@2.6.1","mcp"]}'
 ```
 
 Or put the JSON under **VS Code** below in `.vscode/mcp.json`. Checked against
@@ -86,7 +86,7 @@ Cursor reads `.cursor/mcp.json`, and Windsurf `~/.codeium/windsurf/mcp_config.js
   "mcpServers": {
     "penthera": {
       "command": "npx",
-      "args": ["-y", "penthera@2.4.0", "mcp"]
+      "args": ["-y", "penthera@2.6.1", "mcp"]
     }
   }
 }
@@ -102,7 +102,7 @@ Checked against [Cursor's MCP docs](https://cursor.com/docs/context/mcp).
     "penthera": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "penthera@2.4.0", "mcp"]
+      "args": ["-y", "penthera@2.6.1", "mcp"]
     }
   }
 }
@@ -146,14 +146,14 @@ Every tool is read-only. None writes a file, applies a fix, or runs a shell.
 | `audit_ai_tooling` | The project's skills, MCP servers, hooks, permissions and rule files, graded A to F, or no grade if it finds no agent config. A `path` other than the workspace root can also be a skill folder or its `SKILL.md` | none |
 | `runtime_advisories` | Advisories and end of life for the PHP, nginx, Apache, Node.js, Python, OpenSSL or MongoDB a project pins, or the PHP, nginx, Apache or OpenSSL a `Server` or `X-Powered-By` header shows | none |
 | `explain_finding` | What a finding's rule checks, why it matters, how to fix it, references and OWASP ids | none |
-| `scan_url` | A passive scan of a running app: TLS, headers, cookies, CORS, exposed files, OpenAPI and auth smoke checks | the target only (see below) |
+| `scan_url` | A scan of a running app without attack payloads, `PUT`, `PATCH` or `DELETE`: TLS, headers, cookies, CORS, exposed files, OpenAPI and auth smoke checks | the target only (see below) |
 
 Each scan tool's result has the findings as structured JSON, and as text the
 [agent brief](brief.md): a verdict, `Site not read` when a firewall refused `scan_url`, what to act on, what to check first, what
 is likely noise, what was not checked, and what to run next. The text asks the
 assistant to pass the brief on as it is and to put its own view under "My
 read". Every
-finding has a `rule` (such as `openapi-exposed`, `gha-pwn-request`, `supabase-rls-disabled`, `webhook-signature-missing` or `agents/mcp-unpinned`, or
+finding has a `rule` (such as `openapi-exposed`, `gha-pwn-request`, `supabase-rls-disabled`, `webhook-signature-missing`, `xml-external-entities` or `agents/mcp-unpinned`, or
 its category when no narrower rule applies; `explain_finding` takes any of them), a severity, a confidence label (`confirmed`, `likely`,
 `potential`, `needs-human-review`), `exploitability`, and evidence at `file:line` or a URL.
 Confidence is about the rule's match, not a verdict: `exploitability` is
@@ -178,7 +178,8 @@ could not be read. Its brief then has `exit_code` 2, a verdict of Review, and an
 `File not read: <file>`. Never read that as clean. `scan_repo` and
 `audit_ai_tooling` work the same way for a source or agent config file they
 could not read, such as a route file over 5 MiB, a FIFO or a link out of the
-project. Each tool reads a file whole under a size limit and matches it in
+project, and `runtime_advisories` for a version file such as `.nvmrc` or a
+`Dockerfile`. Each tool reads a file whole under a size limit and matches it in
 linear time, so a padded file or a crafted header can't stall the server.
 
 Arguments: `path` and `max_findings` on the file tools, `prod` on
@@ -200,7 +201,7 @@ true.
   you write, not the model:
 
 ```bash
-npx -y penthera@2.4.0 mcp --allow-host staging.example.com
+npx -y penthera@2.6.1 mcp --allow-host staging.example.com
 ```
 
   Only list hosts you are authorized to test. The same limit holds on every
@@ -227,8 +228,8 @@ npx -y penthera@2.4.0 mcp --allow-host staging.example.com
 ## Options
 
 ```bash
-npx -y penthera@2.4.0 mcp --offline
-npx -y penthera@2.4.0 mcp --help
+npx -y penthera@2.6.1 mcp --offline
+npx -y penthera@2.6.1 mcp --help
 ```
 
 | Flag | Meaning |

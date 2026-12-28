@@ -12,18 +12,62 @@ Black-box scans of a running app (localhost, preview, or staging) and white-box 
 
 | Mode | Command | Coverage |
 |------|---------|----------|
-| **URL scan** | `penthera https://example.com` | TLS, fingerprinting, endpoint discovery, templates, CORS, cookies, JS CVEs, param discovery, OpenAPI/FastAPI probes, security headers, auth hardening |
-| **Repo scan** | `penthera --repo ./my-app` | API route discovery (Next.js, Express, Hono, Fastify), trust-boundary mapping, hardcoded-secret scanning (including Anthropic, OpenAI, Gemini, Groq, Hugging Face and other AI provider keys), security headers, cookie flags, CORS and login rate limits as your code sets them (the checks [`penthera fix`](fix.md) fixes), and your GitHub Actions workflows ([below](#github-actions-workflows)) |
+| **Project check** | `penthera .` or `penthera <folder>` | Your code, your packages and your AI tool setup in one run with one verdict: the repo scan, [`penthera deps`](deps.md) and [`penthera agents`](agents.md) together. Offline. From 2.6.0 |
+| **URL scan** | `penthera https://example.com` | TLS (including [post-quantum key exchange](../post-quantum.md)), fingerprinting, endpoint discovery, templates, CORS, cookies, JS CVEs, param discovery, OpenAPI/FastAPI probes, security headers, auth hardening |
+| **Repo scan** | `penthera --repo ./my-app` | API route discovery (Next.js, Express, Hono, Fastify), trust-boundary mapping, hardcoded-secret scanning (including Anthropic, OpenAI, Gemini, Groq, Hugging Face and other AI provider keys), security headers, cookie flags, CORS and login rate limits as your code sets them (the checks [`penthera fix`](fix.md) fixes), your GitHub Actions workflows ([below](#github-actions-workflows)), a [crypto inventory](../post-quantum.md#your-code) (short RSA keys, SHA-1 signatures, classical key exchange), and [XML parsers that load external entities](#xml-parsers-that-load-external-entities) |
 | **Combined** | `penthera https://staging.app --repo .` | Black-box and white-box in one run |
 | **Interactive** | `penthera` *(no args)* | Setup wizard: detects the project, runs the offline checks, offers the hook and workflow ([init.md](init.md)) |
 | **Machine audit** | `penthera --machine` | macOS checks (keyloggers, persistence, rootkits) |
 | **Dependencies** | `penthera deps` | What each npm or Python package can do (install scripts, shell, network, env, eval, native, obfuscation, `.pth` startup hooks), capability diff on upgrades, typosquats. Offline ([deps.md](deps.md)) |
 
+### What the verdict covers
+
+A passing verdict names what it does not cover, in the same sentence:
+
+```
+Nothing to fix, but the code in 1 PHP file (search.php) and your packages were not checked.
+```
+
+- Penthera's code rules read JavaScript, TypeScript and Python. Code in another
+  language, a `.vue` file, a shell script or a page with its own script gets the
+  secret scan only, so the verdict names it. Not named: SQL, a `Makefile`, a
+  `Dockerfile`, and code in `dist/`, `build/`, `coverage/` or `vendor/` at the
+  root. The code check skips folders with these names at any depth. One below the
+  root that holds code (`src/vendor/`) is named.
+- The eval and exec check reads up to 5,000 of your own code files, and up to
+  5,000 in generated output (`out/` or `storybook-static/` beside a
+  `package.json`). Past either limit the run is incomplete (exit 2).
+- The secret scan skips a folder named `venv` or `.venv` whole. In a virtualenv
+  with another name it skips the interpreter and the installed packages, and
+  reads your own files in `lib/` beside them.
+- `--repo` reads code only. When the project also has packages or AI tool
+  setup, the verdict says they were not checked. `penthera .` checks all three.
+- Packages that are not installed have no code to read, and AI settings with
+  broken JSON cannot be read. The verdict names both.
+- `penthera .` opens the packages and AI tool setup at the root. A project inside
+  the project, such as `apps/api` with its own lockfile, is named: run
+  `penthera <folder>` for that one.
+- A folder with its own `.git` (a submodule, a worktree) is a separate project:
+  it is not read, and the verdict names it. So does a scan that stopped at
+  50,000 files.
+- A folder is `.`, `./app`, a full path or the name of a folder here. A name
+  that reads as a site (`example.com`) is a site; write `./example.com` for the
+  folder.
+- The secret scan reads files saved as UTF-16 (PowerShell's `>` makes them). One
+  over 16 MiB is named, and the run is incomplete (exit 2). The other checks do
+  not read UTF-16. They name each such file, and the run is incomplete. That
+  covers code, SQL migrations, workflows, Python requirements and lockfiles,
+  runtime version files (`Dockerfile`, `.nvmrc`), and every `.conf`, `.cnf`,
+  `.go` and `.java` file outside test folders.
+- PowerShell's `>>` can add UTF-16 lines to a UTF-8 file. A Python requirements
+  file or lockfile, or a runtime version file, with such lines is named the same
+  way. Save the file as UTF-8.
+
 Pick a profile, or add individual flags for more depth:
 
 | Profile | Command | What runs |
 |---------|---------|-----------|
-| **quick** | `--profile quick` | Headers, OpenAPI, auth checks; no login POSTs (about 10s, about 180 requests) |
+| **quick** | `--profile quick` | Headers, OpenAPI, auth checks; no login POSTs (about 10s, about 170 requests) |
 | **standard** | *(default)* | Full non-destructive scan: no attack payloads, and one `POST /api/login` with invalid credentials |
 | **deep** | `--profile deep` | recon, injection probes, API fuzzing, and on `/api/login` an 8-attempt rate-limit burst and an SQL error check |
 
@@ -33,11 +77,11 @@ anything; `--deep` also 8 rapid attempts (rate limiting) and an
 `' OR '1'='1` string (SQL errors). A CDN firewall can read the last two as an
 attack and start challenging you, so they only run with `--deep`.
 
-How many requests `quick` sends: 182 against the test server in
+How many requests `quick` sends: 170 against the test server in
 `tests/fixtures/mock-server.js`. Most of them are a fixed list of probe paths,
-178 against a server that answers 404 to everything. Each path in the site's
-OpenAPI spec adds more: a spec with 60 paths took 275. Scripts and links on the
-home page add none. A `standard` scan sent 197 to the same test server.
+166 against a server that answers 404 to everything. Each path in the site's
+OpenAPI spec adds more: a spec with 60 paths took 263. Scripts and links on the
+home page add none. A `standard` scan sent 183 to the same test server.
 
 Individual flags: `--recon`, `--deep`, `--fuzz`, `--adaptive`, `--nuclei <path>`, `--templates <dirs>`, `--all`
 
@@ -160,7 +204,7 @@ baseline after the upgrade.
 |------|---------|
 | `0` | No critical or high rule fired. This run does not prove login, access rules or payments are right |
 | `1` | Critical or high findings detected (other tools' too, with `--giants`) |
-| `2` | Scan failed or is incomplete (unreachable target, missing path, bad config, a tool the policy requires did not run, a file the scan had to read but refused: a route, server or code file over 5 MiB, a FIFO or a link out of the project, a dependency input, agent config; or code files past the headers, cookies, CORS and login rate limit check's 5,000-file limit) |
+| `2` | Scan failed or is incomplete (unreachable target, missing path, bad config, a tool the policy requires did not run, a file the scan had to read but refused: a route, server or code file over 5 MiB, a FIFO or a link out of the project, a dependency input, a runtime version file, agent config, or a file saved as UTF-16; or code files past the headers, cookies, CORS and login rate limit check's 5,000-file limit, or past the eval and exec check's: 5,000 of your own and 5,000 in generated output) |
 
 A firewall that refuses the scan isn't a failed scan. The verdict is `Site not read`,
 with no grade, and the exit code follows the findings Penthera could still make, such
@@ -317,7 +361,7 @@ A `--repo` scan reads the installed version of `next` and the React Server Compo
 
 | Rule | Severity | What it means |
 |------|----------|---------------|
-| `framework-advisory` | critical, high or low | The installed version is in a published advisory's affected range. Critical for CVE-2025-55182 (React Server Components deserialisation, remote code execution, fixed in Next.js 15.0.5, 15.1.9, 15.2.6, 15.3.6, 15.4.8, 15.5.7 and 16.0.7). High for CVE-2025-29927 (the middleware bypass, fixed in 12.3.5, 13.5.9, 14.2.25 and 15.2.3) when the project has a middleware file, low when it has none. The finding names the lockfile line, the advisory and the fixed versions. |
+| `framework-advisory` | critical, high or low | The installed version is in a published advisory's affected range. Critical for CVE-2025-55182 (React Server Components deserialisation, remote code execution, fixed in Next.js 15.0.5, 15.1.9, 15.2.6, 15.3.6, 15.4.8, 15.5.7 and 16.0.7). High for CVE-2025-55184 and its follow-ups (React Server Components: one request can hang the server, and on 15.x and 16.0 show Server Function code; fixed in Next.js 14.2.35, 15.0.7, 15.1.11, 15.2.8, 15.3.8, 15.4.10, 15.5.9 and 16.0.10, and React's `react-server-dom-*` 19.0.4, 19.1.5 and 19.2.4) when the project has an `app` folder, low when it has none: the versions that fixed CVE-2025-55182 are still affected. High for CVE-2025-29927 (the middleware bypass, fixed in 12.3.5, 13.5.9, 14.2.25 and 15.2.3) when the project has a middleware file, low when it has none. The finding names the lockfile line, the advisory and the fixed versions. |
 
 A lockfile that cannot be read or parsed is named and makes the scan incomplete (exit 2), never a silent pass.
 
@@ -337,11 +381,11 @@ Every exported async function in a file that starts with `"use server"`, and eve
 
 | Rule | Severity | What it means |
 |------|----------|---------------|
-| `server-action-no-auth` | high (medium when a root `middleware` file calls an auth function) | An action's body calls a database write (Prisma, Drizzle, Supabase, Mongoose, Kysely, Knex, Firestore, or raw `INSERT`, `UPDATE`, `DELETE`), sends mail or calls a payment API, and neither the body nor the wrapper it is passed to calls an auth function: `auth()`, `getServerSession`, `getUser` (Supabase's `auth.getUser()` and `auth.getClaims()` too, but not `auth.getSession()`, which reads the cookie without verifying it), `currentUser`, `verifySession`, `requireUser`, a name that starts with `require`, `verify`, `assert`, `ensure` or `check` and names auth, a session, a user, an admin or a permission, or anything imported from an auth module (next-auth, `@clerk/*`, `@supabase/ssr`, lucia, Kinde, WorkOS, Auth0, iron-session, better-auth, or a local file whose path names auth or a session). One finding per file, at `potential` confidence, listing the actions and what they write. |
+| `server-action-no-auth` | high | An action's body calls a database write (Prisma, Drizzle, Supabase, Mongoose, Kysely, Knex, Firestore, or raw `INSERT`, `UPDATE`, `DELETE`), sends mail or calls a payment API, and neither the body nor the wrapper it is passed to calls an auth function: `auth()`, `getServerSession`, `getUser` (Supabase's `auth.getUser()` and `auth.getClaims()` too, but not `auth.getSession()`, which reads the cookie without verifying it), `currentUser`, `verifySession`, `requireUser`, a name that starts with `require`, `verify`, `assert`, `ensure`, `check` or `validate` and names auth, a session, a user, an admin or a permission, a `get`, `is` or `with` name about the session or the current user (`getCurrentUser`, `getSessionUser`, `withAuth`, `isAuthenticated`), an `is` question about a role (`isWorkspaceMember`, `isOwner`), or anything imported from an auth module (next-auth, `@clerk/*`, `@supabase/ssr`, lucia, Kinde, WorkOS, Auth0, iron-session, better-auth, or a local file whose path names auth or a session). One finding per file, at `potential` confidence, listing the actions and what they write. |
 
 **Limits.** A check in a helper this rule does not know by name, or in middleware whose matcher covers the page, is not seen, which is why the confidence is `potential`. Actions in `test`, `fixtures` and `public` folders are not read. A read-only action is never reported.
 
-`jwtVerify` and `jwt.verify` count as auth calls, and a re-export from an auth module (`export { auth as middleware } from "@/auth"`) counts as an auth import, so an Auth.js middleware lowers these findings to medium.
+`jwtVerify` and `jwt.verify` count as auth calls, and a re-export from an auth module (`export { auth as middleware } from "@/auth"`) counts as an auth import. A lookup that only looks like a check does not count: `getUserById(id)`, `getAccountSettings(id)`, `isLoginEnabled()`, `db.getUserCount()`, or `getUser(id)` with an id. When a root middleware calls an auth function, the finding says so but stays high: Next.js does not treat middleware as the auth boundary, and a helper named like a check there could otherwise lower every action.
 
 ### Missing checks: webhooks, tokens and client-chosen values
 
@@ -349,8 +393,9 @@ Five places where server code skips the one standard check that makes it safe. A
 
 | Rule | Severity | What it means |
 |------|----------|---------------|
-| `webhook-signature-missing` | high; `likely`, or `potential` when the file reads a signature header | A webhook handler takes the request body and writes data, sends mail or calls a payment API, and nothing in the file verifies the provider's signature. A handler is a file whose path names a webhook, a route registered on a path with `webhook` or `/hooks`, or a file that handles Stripe events (`checkout.session.completed`, `invoice.paid`, ...). It also needs a provider import (stripe, svix, Clerk, Octokit, Lemon Squeezy, Paddle, Polar, Shopify, ...) or an event read (`event.type`). The check can be `constructEvent`, `createHmac`, `timingSafeEqual`, any verify or validate call, `stripe.events.retrieve`, or a webhook or signing secret by name. A file that reads a user session (`auth()`, `getServerSession`) is a settings route, not a provider's webhook. |
-| `jwt-decode-unverified` | high, `likely` | A file reads a token from the request (an `Authorization` header, a cookie, a `token` query) and decodes it with `jwt.decode`, `decodeJwt` or `jwtDecode`, and nothing in the file verifies a token (`jwt.verify`, `jwtVerify`, any verify call, `getToken`, `getServerSession`). A decode with a secret (jwt-simple, next-auth's `decode`) verifies, so it is not reported. |
+| `webhook-signature-missing` | high; `likely`, or `potential` when the file reads a signature header | A webhook handler takes the request body and writes data, sends mail or calls a payment API, and nothing in the file verifies the provider's signature. A handler is a file whose path names a webhook, a route registered on a path with `webhook` or `/hooks`, or a file that handles Stripe events (`checkout.session.completed`, `invoice.paid`, ...). It also needs a provider import (stripe, svix, Clerk, Octokit, Lemon Squeezy, Paddle, Polar, Shopify, ...) or an event read (`event.type`). The check can be `constructEvent`, `createHmac`, `timingSafeEqual`, a known verifier (`verifyWebhook`, `verifySignature`, ...), a verify or validate call that takes the signature header, the headers, the raw body or the secret, `stripe.events.retrieve`, or a webhook or signing secret that is compared or passed to a call. Names that only look like one do not count: `sendVerificationEmail(u)`, `verifyCaptcha(x)`, `r.unwrap()`, or an unused `process.env.STRIPE_WEBHOOK_SECRET`. A file that checks a user session (`auth()`, `getServerSession`) is a settings route, not a provider's webhook; `getUser(id)` with an id is a lookup, not a session. |
+| `cron-route-no-secret` | high when the route writes data, sends mail or calls a payment API, else medium; `likely` | `vercel.json` runs a route on a schedule (`crons[].path`), and the route file (`app/<path>/route.*`, `pages/<path>.*`) neither compares the `Authorization` header or `CRON_SECRET` nor verifies a signed request (QStash's `verifySignatureAppRouter` or a `Receiver`). Reading the header only to log it, or naming `CRON_SECRET` in a comment, is not a check. Anyone who finds the URL can run the job. |
+| `jwt-decode-unverified` | high, `likely` | A file reads a token from the request (an `Authorization` header, a cookie, a `token` query) and decodes it with `jwt.decode`, `decodeJwt` or `jwtDecode`, and nothing in the file verifies a token (`jwt.verify`, `jwtVerify`, a verify call that names a token, a JWT, a session or a signature, `getToken`, `getServerSession`). `verifyCaptcha(x)` and `getUser(p.sub)` are not a token check. A decode with a secret (jwt-simple, next-auth's `decode`) verifies, so it is not reported. |
 | `secret-compare-not-constant-time` | low; `likely`. A hardening hint: the finding says when one side is an HMAC or a signature | `===`, `!==`, `==` or `!=` with an HMAC on one side (`createHmac`, or a name assigned from it), or a value from the request (a header, the query, the body, a cookie) on one side and a secret on the other: an env secret (`process.env.CRON_SECRET`, also inside a template), a constant such as `API_KEY`, or a name such as `apiKey`, `signature`, `csrfToken`, `resetToken`. Lengths, types, literals, `typeof` and flags (`isSecret`) are not compared secrets. One finding per file, at the worst hit, listing the lines. |
 | `reset-token-no-expiry` | medium, `potential` | A file looks up a password-reset token (`resetToken`, `reset_password_token`, `password_reset_tokens`, ...) and writes a password, and has no expiry check anywhere: no expiry field or word, no date filter (`gt:`, `$gt`), no time comparison, no `now()`, no verify call. A token kept in Redis or another key-value store expires by its TTL there, so those files are not reported. |
 | `client-trusted-value` | high for an amount sent to a payment API (`likely`) or a role, plan or credit field from the request (`potential`); medium for the whole body written to a user record (`potential`) | A value from the request body, the query or a form goes, as the client sent it, into `amount` or `unit_amount` of a Stripe, PayPal, Razorpay, Mollie, Paddle or Lemon Squeezy create call, or into `role`, `plan`, `tier`, `credits`, `isAdmin`, `permissions` or `emailVerified` of a write to a user, account, profile, member, team or tenant record. Or the whole body is the data (`data: body`, `{ ...body }`, `User.findByIdAndUpdate(id, req.body)`, `new User(req.body)`). A body passed through a schema parse (`Schema.parse`) is not whole, since the parse keeps only the keys it names. Admin routes (an admin check by name, a role comparison, an `admin` path), refunds, `metadata`, and donations, tips and top-ups, where the payer picks the amount, are not reported. |
@@ -377,6 +422,22 @@ The cookie calls themselves (`res.cookie`, `cookies().set`) are the cookie-flag 
 
 Work per file is bounded: the reads that depend on the code's shape are charged to a budget of 16 times the file's length. Past it, what was found is kept, the file is named as not fully checked, and the scan is incomplete (exit 2). So is a file it could not read. `explain_finding` knows all five ids.
 
+### XML parsers that load external entities
+
+One rule, `xml-external-entities` (XXE, CWE-611). A parser that loads external entities follows the DOCTYPE of the document it reads. A posted or uploaded XML file can then make your server read a local file (`file:///etc/passwd`, a `.env`) or call an internal address. Penthera reads lexed source, so a setting in a comment or a string is not code. It skips `test`, `tests`, `fixtures` and `testdata` folders and test files.
+
+| Language | Reported | Not reported |
+|----------|----------|--------------|
+| JavaScript, TypeScript | libxmljs or libxmljs2 with `noent: true` or `replaceEntities: true` (also `1` and `!0`, and `options.noent = true`), in a file that imports it | xmldom, xml2js and fast-xml-parser: none of them resolves external entities |
+| Python | lxml with `resolve_entities=True`. xml.sax with `setFeature(feature_external_ges, True)` (or the `pes` feature, or the feature's URL). An lxml parse (`fromstring`, `XML`, `parse`, `iterparse`) of request data with lxml's default parser, at potential confidence: lxml before 5.0 loads external entities by default, and `iterparse` and `ETCompatXMLParser` before 6.1 | xml.etree and minidom, which never load external entities, and a default xml.sax parser, which has not since Python 3.7.1. defusedxml. A parser or `iterparse` call with `resolve_entities=False` or `"internal"`, a default parser you set yourself, or a parser from another file |
+| Java | A `DocumentBuilderFactory`, a `SAXParserFactory` or an `XMLReader` from `XMLReaderFactory` that never gets `setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)`, or both external-entity features set to `false`, or `ACCESS_EXTERNAL_DTD` set to `""`. An `XMLInputFactory` (StAX) that never gets `SUPPORT_DTD` or `IS_SUPPORTING_EXTERNAL_ENTITIES` set to `false`. The JDK's defaults load external entities | A factory with one of those settings (as a string, a constant from the same file, or a constant named for it; `true` or `Boolean.TRUE`; wrapped over lines), on the factory or on a `SAXParser` or `XMLReader` made from it. A factory handed to another method, which may harden it (logging, printing and null checks do not count). A factory returned to the caller. `FEATURE_SECURE_PROCESSING` alone does not count, since what it turns off depends on the parser |
+
+**Severity.** High when request or upload data reaches the parser, else medium. An lxml parse with the default parser is medium too, since lxml 5.0 made that default safe; `iterparse` and `ETCompatXMLParser` stay high, because they got it in 6.1. In JavaScript the request sources are the sink scan's (`req.body`, `await req.text()`, `formData.get(...)`, an uploaded `req.file`), followed through names. In Python they are Flask, Django and FastAPI request fields, names assigned from them, and parameters typed `UploadFile` or `Request`. In Java the question is per file: does the servlet or controller read the request (`request.getInputStream()`, `getParameter`, `getPart`), take a body or a parameter (`@RequestBody`, `@RequestParam`, `@FormParam`, `MultipartFile`), or serve a write method (`@POST`, `@Consumes`, `@PostMapping`)? One finding per file, at the worst hit, listing the lines.
+
+**How we checked it.** On the development half of BenchProctor (the E23 benchmark: 178 XXE cases in Java, Python, JavaScript and TypeScript, half of them vulnerable), the rule found all 88 vulnerable cases and reported none of the 90 safe ones. It also reported nothing on the other cases of that half. We tuned on that half in two rounds: StAX factories and fully qualified class names were added after the first run, and JAX-RS and Spring write methods as request sources after the second. We then scored the held-out half once, after review. (Later fixes, from a blind review, changed some severities and closed misses. The development half still scores the same; we did not score the held-out half again.) The rule found all 92 vulnerable cases, 53 at high and the rest at medium (request data it could not follow), reported none of the 90 safe ones, and reported nothing on that half's other cases. BenchProctor is synthetic: one file per case, short flows, so real code will do worse. On 1,736 Python files of installed packages and 3,277 JavaScript files of Penthera's own dependencies it reported nothing.
+
+**Limits.** Each file is read on its own. A parser set up in one file and used with request data in another is reported at medium, and an lxml parser built in another file is not followed. Python taint follows plain assignments in file order: not list appends, attributes, pydantic models, or a parse inside a helper function that gets the data as an argument. Java taint is per file, so a controller that parses only a config file still gets high. A Java factory is tracked by its variable name in the file, so two methods that reuse one name share a hardening call, and hardening one `XMLReader` made from a factory counts for every parser it makes. A factory used at once (`SAXParserFactory.newInstance().newSAXParser().getXMLReader()`) is reported even when that reader is hardened on the next line, and a factory picked in a ternary (`cached != null ? cached : DocumentBuilderFactory.newInstance()`) is not reported. The same goes for a Python parser name, such as `parser`, reused across functions. In JavaScript, `noent: true` anywhere in a file that imports libxmljs counts, not only in the options of a parse call. Java's other XML APIs (`TransformerFactory`, `SchemaFactory`, JAXB, dom4j, JDOM) are not checked, nor Kotlin, JSP, PHP, Go, C#, Ruby or the lxml version your project pins. Entity-expansion denial of service ("billion laughs") is a separate question this rule does not cover. Every file is read whole under a 4 MiB cap; a larger file, or one Penthera may not read, is named and makes the scan incomplete (exit 2). `explain_finding` knows the rule.
+
 ### Supabase: the service-role key and row-level security
 
 A `--repo` scan checks the two leaks most common in a Supabase app. It reads your code (including `.vue`, `.svelte`, `.astro` and HTML), your `.env` files and the SQL in `supabase/migrations/` and `supabase/schemas/`. It runs nothing and connects to nothing.
@@ -393,6 +454,8 @@ A `--repo` scan checks the two leaks most common in a Supabase app. It reads you
 
 A key is recognized by its shape and its claims: a JWT whose payload says `"role": "service_role"`, or an `sb_secret_` key. The signature isn't checked, and reports show the claim, never the key. A server-only key in a `.env` file git ignores is the right setup, and Penthera says nothing about it. Migrations are read in the order the Supabase CLI applies them. `ALTER TABLE … RENAME`, `SET SCHEMA`, `DROP TABLE`, `DROP POLICY`, `search_path`, and `REVOKE ALL … FROM anon, authenticated` (also as default privileges on tables) are followed. Hits in test folders are reported at potential confidence. Client code that git ignores is still reported, at high. Env names are one finding per file: several public names for the key, or several server-only names read in client code, are listed together with a count, the first 20 and a digest of the set. A file with more than 1,000 distinct names, or a repo with more than 20,000 of one kind, is named as not fully checked and the scan exits 2. Past 1,000 files of one kind, the rest are counted into one finding that names the first 20, and the scan exits 2. Names in SQL are cut at 63 bytes, as PostgreSQL does; a name over 1,024 characters marks the migration not fully checked. Tables without row-level security are one finding per migration file, and open policies one per file and severity, each with a count and the first 20 names, tables with columns such as `email` first. The title carries a short digest of the whole list, and a policy's title says what it grants (command, roles, which clause is `true`), so a suppression or baseline covers that exact set and grant: a new table or a broadened policy shows again. Past 50,000 tables and policies, Penthera stops tracking and marks the scan incomplete. It still notes every later statement that can leave a table in an exposed schema reachable: a new table, `DISABLE ROW LEVEL SECURITY`, a move into the schema, a policy with `true` in it, or a `GRANT` to `anon`, `authenticated` or everyone. It reports them together at potential confidence, naming up to 1,000. A migration over 16 MiB, a statement over 20,000 tokens, more than 50,000 tables and policies in one project, a file or folder Penthera may not read (a link out of the project, a broken link, a FIFO, a folder it can't list), or more work than the migrations' size allows makes the scan incomplete (exit 2). `explain_finding` knows all five ids.
 
+The secret scan also reports a database or queue URL with its password (`postgresql://app:…@db.prod…`, also in a committed `.env.production`; local hosts such as `localhost`, `db` or `postgres` and `${VAR}` placeholders are not), a secret read from the environment with a literal fallback (`process.env.JWT_SECRET || "dev"`, `?? "changeme"`), and `jwt.sign` with a key written in the code.
+
 **Limits.** It doesn't read the database, so row-level security turned on in the dashboard but not in a migration is reported as off. It doesn't check what a policy's condition allows beyond `true`, views (which skip row-level security by default), storage buckets, or functions marked `security definer`. Client code is found from `"use client"`, the file type, the framework in `package.json`, relative, `@/` and `~/` imports, and links inside the project. Other path aliases, and a key split across strings or built at run time, are not followed: such a key is reported as committed (high), not dropped. A Next.js `pages/` file counts as client code as a whole, so a key read only in `getServerSideProps` is reported too. On the E11b development half of Samsung CredData (337 repositories, 35,183 labelled lines) and 300 benign npm and PyPI packages, it reported nothing, so the secret scan's precision there is unchanged. Neither set holds a Supabase app, so recall is measured only on our own fixtures (`tests/supabase.test.js`). A clean result means none of these patterns was found in what it read.
 
 ### Coverage: what a repo scan read
@@ -404,8 +467,91 @@ rate limits) it says how many files were read and
 why the others were not: file type not read, over the size limit, a language
 route analysis does not support, or no server routes found (a client-only app
 has none). Each file is read whole, up to a size limit: 64 MiB for the secret
-scan and 4 MiB for the eval and exec check. Minified code is checked like any
-other code, and Coverage notes how many files were minified. A file over those limits, or one that
+scan and 4 MiB for the eval and exec check. The eval and exec check reads route
+files too, so where it traces request data its finding stands in for the
+route's, at the same severity. Request data includes the Web Request API
+(`await request.json()`, `request.formData()`, `request.url`,
+`searchParams.get(`, `formData.get(`) and a Server Action's arguments. The
+sinks include `eval?.(`, `eval.call(`, `Function(` without `new`, and the vm
+module by any name (`import { runInNewContext } from "node:vm"`,
+`const vm2 = require("vm")`, `require("vm").runInNewContext(`), and `const e = eval` or
+`(0, eval)` aliases. Not followed: a handler argument named other than `req` or
+`request` (`(r) => r.json()`), `request["json"]()`, `await params` from a
+route's context, `headers()` from `next/headers`, a dynamic `import("node:vm")`,
+`globalThis["eval"](x)` and `Reflect.apply(eval, …)`. Minified code is checked like any
+other code, and Coverage notes how many files were minified. Request data also includes Koa's
+`ctx.query`, `ctx.params`, `ctx.headers`, `ctx.cookies.get(`, `ctx.get(` and raw bodies,
+Express's `req.get(` and `req.header(`, NestJS parameters with a request decorator
+(`@Body()`, `@Query()`, `@Param()`, `@Headers()`, `@Cookies()`, `@UploadedFile()`), and
+values passed through `const [a] = …`, `for (const t of …)` and `list.push(…)`.
+
+A sink whose request data has been narrowed is an `info` note, `Narrowed eval in <file>` or
+`Narrowed shell command in <file>`, not a finding. Narrowed means the value can only be one
+of a few fixed strings or a number by then: a choice between two literals
+(`x ? "true" : "false"`), `parseFloat`, `parseInt`, `Number` or `Math.floor`, an exact-match
+allowlist that exits (`if (!["ls", "cat"].includes(x)) return`), an anchored word-list regex
+that exits (`if (!/^(asc|desc)$/.test(x)) return`), or `z.string().regex(…).safeParse(…)` with
+`if (!parsed.success) return`. A character class (`/^[a-z0-9]+$/`) never narrows eval or a
+shell command: a prefix such as `cd /srv && ` or `sudo ` lets one plain word pick the program. Two separate checks must agree: one
+reads the code's structure, the other re-reads each step as one plain line. Anything else
+keeps the finding: a guard on a different name, a guard that doesn't always exit, a regex
+flag, a second declaration of the name, the name passed anywhere else, a rebound `String` or
+a patched prototype, a guard spread over several lines, a guard that is the body of a braceless
+`if`, `while` or `for`, a declaration that doesn't end in `;`, and a sink inside a function
+(a declaration there is hoisted and can run before the guard). In a route file the route
+check still reports the call, so the run there still exits 1. The note says which name was
+narrowed. The call is still worth removing: one edit to the check reopens it.
+
+Two more findings come from the same check in JavaScript and TypeScript. `sql-injection in
+<file>`: request data in the SQL text of `.query(`, `.prepare(`, `.execute(`, `.run(`, `.all(` or
+`.get(` when the text is SQL (a string that starts `SELECT`, `INSERT`, `UPDATE`, `DELETE` and
+so on), and always in `$queryRawUnsafe`, `$executeRawUnsafe`, Sequelize's `literal(`, knex's
+`raw(` and `whereRaw(`, Prisma's `raw(`, and `sql.raw(`. A name counts as SQL text when any
+value assigned to it is. Values passed as query parameters (`db.query(sql, [value])`,
+`{ text, values }`) are fine. A tagged template (``sql`… ${x}` ``) is reported like any other
+argument, because a tag's name doesn't say what it does. `path-traversal in <file>`: request data
+in a path handed to `fs` (`readFile`, `writeFile`, `unlink`, `createReadStream` and the rest,
+also `fs/promises` and `fs-extra`) or to `res.sendFile` and `res.download`. Narrowing works here
+too: an allowlist in a const `new Set([...])` that only `.has()` reads, `path.resolve("/base", x)`
+followed by `if (!p.startsWith("/base/")) return` (not `path.join`, which can end in the folder
+itself), the same check with a base held in a `const` that is one node:path call
+(`const root = resolve(dir)`; then `const f = resolve(root, x)` or `normalize(join(root, x))`,
+then `if (!f.startsWith(root + sep)) return`, or `if (f !== root && !f.startsWith(root + sep)) return`),
+where `f` is then read whole (not `join(f, …)` or `f + …`). The second form lets the folder itself
+through, so it doesn't narrow `rm`, `unlink`, writes or moves, and neither does a value built with
+`join`, which can end in the folder with a trailing slash, a non-empty character class with no dot or slash in a path, and a capture from an
+anchored regex with no flags (`const m = /^\/api\/([a-z-]+)$/.exec(url.pathname)`) whose group is
+one non-empty class with no `.`, `/`, `\` or `%`, used as `m[1]` in a path. There `m[1]` may be
+joined to folders that hold no request data (`join(SITE, "api", \`${m[1]}.mjs\`)`), but only as
+a whole operand: `decodeURIComponent(m[1])`, `m[1].replace(…)` or a write to `m[1]` keeps the
+finding. For SQL only fixed
+values and numbers narrow: a character class inside quotes and escape helpers such as pg's
+`escapeLiteral` do not, since quoting rules differ by driver. Not followed: query builders' own `where(` text, `db?.query(`,
+inline `require("fs").readFile(`, SSRF and open redirects (no rule yet).
+
+Python files (`.py`) are read by the same check, outside `venv`, `.venv`, `site-packages`,
+`__pycache__`, `.tox` and test files (`test_*.py`, `*_test.py`, `conftest.py`). Request data is
+`request.args`, `form`, `json`, `get_json()`, `get_data()`, `cookies`, `headers`, `files`,
+Django's `GET`, `POST`, `COOKIES`, `META`, `FILES` and `body`, Starlette's `query_params` and
+`await request.body()`, the parameters of route functions (`@app.route`, `@app.post`,
+`@router.get`; not `Depends(…)` or the framework's own objects), and the arguments after
+`request` in a Django view. It is followed through assignments, `for` loops, `append`, and one
+step into a function in the same file. Four findings come from it: `eval in <file>` (`eval`,
+`exec` or `compile` of a value that isn't a literal; `likely` with request data, `potential`
+without), `command-injection in <file>` (request data in `os.system`, `os.popen` or
+`subprocess` with `shell=True` or `["sh", "-c", …]`), `sql-injection in <file>` (request data
+in the SQL text of `.execute(`, `.raw(`, `.extra(`, `text(` or `RawSQL(`; values passed as
+parameters are fine), and `deserialization in <file>` (`pickle`, `dill`, `marshal`,
+`jsonpickle`, or `yaml.load` without a safe `Loader`, on a value that isn't a literal). The
+same narrowing applies, in Python form: `int(x)` or `float(x)`, `"a" if c else "b"`,
+`if x not in ("ls", "cat"): return`, and `if not re.fullmatch("^(asc|desc)$", x): return`;
+`re.match` and `re.search` don't count, `x not in ("one string")` is a substring test and
+doesn't count either, and a character class narrows neither eval nor a shell command. Unlike in JavaScript, no route
+check reports a narrowed call as well: the note is all there is. A file with a
+non-ASCII identifier, `from x import *`, a frame write or a rebound `int`, `str` or `re`
+narrows nothing. A string that never closes marks the scan incomplete.
+Not followed: validators such as jsonschema or Django REST framework serializers, values read
+from a database, a queue or the environment, and calls across files. A file over those limits, or one that
 can't be read at all (a FIFO, a device, no permission), is named and makes the
 scan incomplete: it exits 2. A route or server file linked to another file in
 the project is read through the link. One linked out of the project or to
@@ -482,7 +628,7 @@ that point, named as `File not fully checked`, and the scan exits 2.
 
 ```yaml
 # Scan a staging URL on a schedule and upload results to GitHub Security.
-- run: npx penthera@2.4.0 "$PENTEST_URL" --profile standard --sarif reports/scan.sarif
+- run: npx penthera@2.6.1 "$PENTEST_URL" --profile standard --sarif reports/scan.sarif
 - uses: github/codeql-action/upload-sarif@6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee # v4.39.0
   with:
     sarif_file: reports/scan.sarif

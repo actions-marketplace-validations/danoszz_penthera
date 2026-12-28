@@ -1,48 +1,40 @@
-# Penthera plugin
+# Penthera for Claude
 
-Penthera is an offline, rule-based cyber security agent for your own apps and AI
-coding tools. Every finding comes from a rule you can read, and you can check
-each one yourself. MIT licensed.
+You built an app, and strangers are about to use it. This plugin has Claude read your
+code first and look for the mistakes that hurt people most: a key anyone can copy, data
+that opens for the wrong person, a payment that trusts the buyer, a bill without a limit.
 
-This folder is the plugin for Claude Code and Cowork. It holds the
-Penthera skill (`skills/penthera`), which tells Claude how to scan your own
-app, live URL, dependencies and agent setup with the Penthera CLI
-(`npx -y penthera@2.4.0`), explain the findings and fix them with your approval.
+Ask for it in your own words:
 
-The plugin starts no MCP server. To use Penthera's read-only MCP tools as well,
-add the server yourself:
+- "Check my app before I launch it."
+- "Can one user open another user's data?"
+- "Is any secret key in the code that reaches the browser?"
+- "I want to add this dependency. What should I look at first?"
 
-```bash
-claude mcp add penthera -- npx -y penthera@2.4.0 mcp
-```
+## What you get
 
-The tools scan inside your project, never apply fixes and run no shell. Other
-agents: see [the MCP docs](https://github.com/danoszz/penthera/blob/main/docs/commands/mcp.md).
+A short list, most serious first. Every point names the file and the line, says in plain
+words what a stranger could do with it, and how sure Claude is. The list ends with what
+was not checked, so a quiet result is never mistaken for a clean one.
 
-## Install
+If you want a fix, the skill tells Claude to show the change first and wait for your yes.
 
-In Claude Code:
+## What is in the plugin
 
-```bash
-/plugin marketplace add danoszz/penthera
-/plugin install penthera@penthera
-```
+One skill with five reference pages, a manifest, an icon and the licence. It is text only:
+no programs, no servers, and nothing that starts by itself.
 
-Penthera needs Node.js 22 or later. The first run downloads the `penthera` package
-from npm; after that it runs offline.
+The checklist comes from Penthera, an open source project that also makes a separate program.
+That program is not part of this plugin, and the plugin does not need it or start it. Here
+Claude does the reading, so it can miss things and can be wrong. Open the lines it names and
+look for yourself.
 
-## What it may do without asking
+## Your code and your data
 
-The skill pre-approves only reading files. Claude asks you before it runs any
-command, Penthera's own included, and before it edits a file.
+The skill has Claude read files in the project you opened, the way it reads any file you
+ask about. The plugin itself sends nothing and keeps nothing. The skill tells Claude to stay
+away from your live site, and to show only the first characters of a key it finds.
 
-## Data
+## Licence
 
-Penthera reads your project on your machine and uploads nothing. A scan of a live
-URL contacts only that URL, and only one you are allowed to test.
-
-## More
-
-- Website and public benchmark results: https://penthera.org
-- Source and docs: https://github.com/danoszz/penthera
-- Security policy: https://github.com/danoszz/penthera/blob/main/SECURITY.md
+MIT. The licence text is in this folder.

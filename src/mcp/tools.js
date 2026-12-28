@@ -7,7 +7,7 @@
  * against (./validate.js), so the published contract and the check are one
  * object.
  */
-import { scanRepo } from "../scan-repo.js";
+import { scanRepo, refusedFileFinding } from "../scan-repo.js";
 import { scanUrl } from "../scan-url.js";
 import { mergeResults } from "../cli/merge-results.js";
 import { resolveScanOptions } from "../cli/profiles.js";
@@ -21,6 +21,8 @@ import { WORKFLOW_RULES } from "../../lib/whitebox/workflows.js";
 import { SUPABASE_RULES } from "../../lib/whitebox/supabase.js";
 import { MISSING_CHECK_RULES } from "../../lib/whitebox/missing-checks.js";
 import { SESSION_AUTH_RULES } from "../../lib/whitebox/session-auth.js";
+import { CRYPTO_RULES } from "../../lib/whitebox/crypto-inventory.js";
+import { XXE_RULES } from "../../lib/whitebox/xxe.js";
 import { SERVER_ACTION_RULE } from "../../lib/whitebox/server-actions.js";
 import { runtimeAdvisoriesForRepo, runtimeAdvisoriesForResponse } from "../../lib/advisories/index.js";
 import { stampProvenance } from "../../lib/provenance.js";
@@ -104,19 +106,19 @@ export const TOOLS = [
   },
   {
     name: "scan_url",
-    title: "Scan a running app (passive)",
-    description: "Passive black-box scan of a running web app the user is authorized to test: TLS, security headers, cookies, CORS, exposed files and docs, OpenAPI and auth checks. Sends no attack payloads: profile quick sends no login request, standard sends one POST /api/login with invalid credentials. Only loopback targets, or hosts the user listed with --allow-host when configuring this server, can be scanned, and a redirect off them is refused. Use it for an app that is running; scan_repo reads the source instead. Returns the brief first (verdict, act on, check first, likely noise, not checked), then findings most severe first with rule, severity, confidence and file:line evidence; truncated says if more were left out.",
+    title: "Scan a running app (no attack payloads)",
+    description: "Black-box scan of a running web app the user is authorized to test: TLS, security headers, cookies, CORS, exposed files and docs, OpenAPI and auth checks. Sends no attack payloads and never PUT, PATCH or DELETE. Both profiles send one GraphQL schema query; standard also sends one POST /api/login with invalid credentials. Guessed addresses, and those in the app's OpenAPI file, robots.txt or scripts, that name an action such as /delete or /cron are skipped; a GET that changes data under another name would still run. Only loopback targets, or hosts the user listed with --allow-host when configuring this server, can be scanned, and a redirect off them is refused. Use it for an app that is running; scan_repo reads the source instead. Returns the brief first (verdict, act on, check first, likely noise, not checked), then findings most severe first with rule, severity, confidence and file:line evidence; truncated says if more were left out.",
     inputSchema: {
       type: "object",
       properties: {
         url: { type: "string", minLength: 8, maxLength: 2048, pattern: "^https?://[^\\s]+$", description: "http(s) URL of the app, e.g. http://localhost:3000" },
-        profile: { type: "string", enum: ["quick", "standard"], description: "quick skips Retire.js and parameter discovery; standard is the full passive scan (default)." },
+        profile: { type: "string", enum: ["quick", "standard"], description: "quick skips Retire.js and parameter discovery; standard is the full scan without attack payloads (default)." },
         max_findings: MAX,
       },
       required: ["url"],
       additionalProperties: false,
     },
-    annotations: { title: "Scan a running app (passive)", ...READ_ONLY, openWorldHint: true },
+    annotations: { title: "Scan a running app (no attack payloads)", ...READ_ONLY, openWorldHint: true },
     async run(args, ctx) {
       const target = checkTarget(args.url, ctx.allowHosts);
       const url = normalizeBaseUrl(target.href);
@@ -230,8 +232,14 @@ export const TOOLS = [
         return buildResult({ tool: "runtime_advisories", target: "response headers", findings: stampProvenance(findings, new Date().toISOString()), limits: ADVISORY_LIMITS, maxFindings: args.max_findings });
       }
       const { real, display } = confinePath(args.path, await ctx.roots());
-      const findings = runtimeAdvisoriesForRepo(real, {});
-      return buildResult({ tool: "runtime_advisories", target: display, findings: stampProvenance(findings, new Date().toISOString()), limits: ADVISORY_LIMITS, maxFindings: args.max_findings });
+      const refused = [];
+      const findings = runtimeAdvisoriesForRepo(real, { refused });
+      const unread = refused.map((e) => refusedFileFinding(e, real));
+      return buildResult({
+        tool: "runtime_advisories", target: display, findings: stampProvenance([...findings, ...unread], new Date().toISOString()), limits: ADVISORY_LIMITS, maxFindings: args.max_findings,
+        // incomplete: a pin file that was there but not read; the brief then has exit_code 2.
+        scan: refused.length ? { incomplete: unread.map((f, i) => ({ file: f.file, reason: refused[i].reason })) } : {},
+      });
     },
   },
 ];
@@ -265,7 +273,7 @@ function coverageOf(c) {
 
 // Rule ids that scan checks set on a finding (`templateId`) without a template file,
 // with the category their references come from.
-const FINDING_RULES = { [OPENAPI_EXPOSED_RULE]: "exposure", [SERVER_ACTION_RULE]: "auth", ...WORKFLOW_RULES, ...SUPABASE_RULES, ...MISSING_CHECK_RULES, ...SESSION_AUTH_RULES };
+const FINDING_RULES = { [OPENAPI_EXPOSED_RULE]: "exposure", [SERVER_ACTION_RULE]: "auth", "tls-pq-key-exchange": "tls", ...WORKFLOW_RULES, ...SUPABASE_RULES, ...MISSING_CHECK_RULES, ...SESSION_AUTH_RULES, ...CRYPTO_RULES, ...XXE_RULES };
 
 function explain(id) {
   if (/^pf-[0-9a-f]+$/.test(id)) {

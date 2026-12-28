@@ -7,6 +7,7 @@
  * (incomplete, never silent), end-of-input cases, and doubling-method timing
  * on crafted worst cases. Offline: temp folders only, no key-shaped strings.
  */
+import { cpuMs } from "./fixtures/cpu-time.js";
 import { describe, it, expect, afterAll } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, chmodSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -84,8 +85,8 @@ app.post("/api/webhook", express.json(), async (req, res) => {
       `const evt = new Webhook(key).verify(payload, headers);`,
       `const evt = await verifyWebhook(req);`,
       `if (!isValidSignature(raw, sig)) return new Response(null, { status: 401 }); verifyStripeSignature(raw);`,
-      `const s = process.env.STRIPE_WEBHOOK_SECRET;`,
-      `const endpointSecret = cfg.endpoint;`,
+      `const s = process.env.STRIPE_WEBHOOK_SECRET;\n  if (sig !== s) return new Response(null, { status: 401 });`,
+      `const endpointSecret = cfg.endpoint;\n  if (!safeCompare(req.headers.get("x-signature"), endpointSecret)) return new Response(null, { status: 401 });`,
       `const event = await stripe.events.retrieve(body.id);`,
     ];
     for (const c of checks) {
@@ -409,9 +410,7 @@ describe("the rules stay linear on crafted input", () => {
     const ms = (n) => {
       const src = gen(n);
       for (let k = 0; k < 2; k++) missingCheckHits(src, "app/api/webhooks/route.ts");
-      let best = Infinity;
-      for (let k = 0; k < 5; k++) { const s = process.hrtime.bigint(); missingCheckHits(src, "app/api/webhooks/route.ts"); best = Math.min(best, Number(process.hrtime.bigint() - s) / 1e6); }
-      return best;
+      return cpuMs(() => missingCheckHits(src, "app/api/webhooks/route.ts"), { runs: 5 });
     };
     // The best of three attempts: a GC pause or a busy CI core inflates one, never all three.
     let ratio = Infinity;

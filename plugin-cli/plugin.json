@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "penthera",
+  "version": "2.6.1",
+  "description": "Check your vibe-coded app for leaked keys, open data and risky packages before you launch. Free, runs on your machine.",
+  "author": {
+    "name": "Daan van der Zwaag",
+    "url": "https://github.com/danoszz"
+  },
+  "homepage": "https://penthera.org",
+  "repository": "https://github.com/danoszz/penthera",
+  "license": "MIT",
+  "keywords": [
+    "security",
+    "scanner",
+    "pentest",
+    "owasp",
+    "sarif",
+    "cli",
+    "vibecoding",
+    "supply-chain",
+    "ai-security",
+    "nis2"
+  ]
+}

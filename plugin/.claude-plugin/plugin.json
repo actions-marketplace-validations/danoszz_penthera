@@ -1,27 +1,18 @@
 {
   "name": "penthera",
-  "version": "2.4.0",
-  "description": "Offline cyber security agent for your apps and AI coding tools. Open R&D: measured in public, improved every release.",
+  "displayName": "Penthera",
+  "version": "2.6.2",
+  "description": "Claude reads your app before you launch and looks for leaked keys, open data, payments that trust the buyer and risky dependencies. It names the file and line, says what it could not check, and is told to ask before it changes anything.",
   "author": {
     "name": "Daan van der Zwaag",
     "url": "https://github.com/danoszz"
   },
+  "icon": "./.claude-plugin/icon.png",
   "homepage": "https://penthera.org",
   "repository": "https://github.com/danoszz/penthera",
-  "documentationUrl": "https://docs.penthera.org",
+  "documentationUrl": "https://docs.penthera.org/claude-plugin",
   "supportUrl": "https://github.com/danoszz/penthera/issues",
   "privacyPolicyUrl": "https://docs.penthera.org/privacy",
   "license": "MIT",
-  "keywords": [
-    "security",
-    "scanner",
-    "pentest",
-    "owasp",
-    "sarif",
-    "cli",
-    "vibecoding",
-    "supply-chain",
-    "ai-security",
-    "nis2"
-  ]
+  "keywords": ["security", "code-review", "secrets", "access-control", "owasp", "vibecoding", "launch-checklist"]
 }

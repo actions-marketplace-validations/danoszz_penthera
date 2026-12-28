@@ -76,7 +76,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: "Penthera: your open-source cyber security agent"
-        uses: danoszz/penthera@9b67e8dce0267e587deb5ccebd5ffa7a15235806 # v2.4.0
+        uses: danoszz/penthera@ef6c10dca423132786acd07d3fdedae50fdc8635 # v2.6.1
         with:
           mode: deps
           fail-on: high
@@ -101,7 +101,7 @@ jobs:
 Locally, before you push:
 
 ```bash
-npx penthera@2.4.0 --repo .
+npx penthera@2.6.1 --repo .
 ```
 
 Then ask Claude Code for `/security-review` on the same change.

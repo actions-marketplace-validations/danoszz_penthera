@@ -67,8 +67,8 @@ tests what npm users get, on every PR and push to `main`:
   checks live in `scripts/ci/smoke-installed.mjs`.
 - **Upgrade.** The last release (`FROM_VERSION`) from npm writes `~/.penthera` state (a
   `--memory` scan, `ui --demo`), then the tarball is installed over it and must
-  verify and extend the same memory chain. Move `FROM_VERSION` to the latest
-  release after each release.
+  verify and extend the same memory chain. `scripts/ci/upgrade-from.mjs`
+  picks the version, so nothing moves by hand.
 - **Docs as tests.** `scripts/docs-commands.mjs` reads every command in
   `README.md`, `docs/**/*.md` and `skills/penthera/SKILL.md`, checks each
   subcommand and flag against `--help`, and runs the offline-safe ones on the
@@ -133,6 +133,38 @@ bug in the test. Follow these rules:
   per-test timeouts there; everything else keeps the tight defaults.
 - **Keep pure tests out of slow hooks.** A `beforeEach` that creates a git repo
   belongs inside the `describe` that needs it, not at file level.
+
+### Two checks for changes to a rule
+
+Most security findings against Penthera's own code came from fixes to rules,
+and fell into two kinds. Each has a check.
+
+- **A crafted file makes a rule slow.** `tests/rule-timing.test.js` builds
+  input for every scanner from the scanner's own rule words (`db . db . db …`,
+  `http://?http://?…`) and fails when the work grows faster than the input. It
+  runs in `npm test`. After you rewrite a detector, also run the long form,
+  which tests every word on its own:
+
+  ```bash
+  npm run test:timing
+  ```
+
+  A new scanner that reads untrusted text gets a line in `SCANNERS` there.
+
+- **A real finding goes missing.** The findings gate scans the rule corpus
+  (`tests/corpus/`) with the base branch's scanner and with yours, and fails
+  when a finding the base reports is gone or lower on your branch. Every code
+  case also runs with each decoy in `tests/corpus/code-cases.js`: a harmless
+  line named like a check (`getLoginUrl()`, `getSignature(req.headers)`). CI
+  runs it on every pull request. Before you push:
+
+  ```bash
+  npm run findings:gate
+  ```
+
+  A new rule gets a case in the corpus. If the base was wrong to report
+  something, add the case, the rule and your reason to
+  `tests/corpus/findings-gate.allow.json`.
 
 To check a change against a loaded machine, run the suite repeatedly while busy
 loops hold every core:
@@ -322,7 +354,7 @@ quality from depending on anyone's free evenings.
   go into that release; features wait for the next one.
 - **No version bump or tag without the maintainer's go.**
 
-**Now:** 2.2.0 is on `latest` since 2026-11-01. See the [roadmap](ROADMAP.md#now-220)
+**Now:** 2.6.1 is on `latest` since 2026-12-25. See the [changelog](CHANGELOG.md)
 for what is in it.
 
 Between releases:
@@ -349,13 +381,10 @@ live once a maintainer approves it with 2FA. **Do not run `npm publish` locally.
    - `skills/penthera/SKILL.md` (`metadata.version`)
    - `.claude-plugin/plugin.json` (`version`)
    - `.claude-plugin/marketplace.json` (`metadata.version`)
-   - `plugin/.claude-plugin/plugin.json` (`version`), `plugin/skills/penthera/SKILL.md`
-     (a copy of the skill, whose `npx -y penthera@<version>` lines are the
-     plugin's pin), plus the Agent Plugins copy `plugin/plugin.json`; a test keeps
-     them equal. The plugin is skill-only: no `.mcp.json` or `mcp.json` in `plugin/`,
-     because Anthropic's directory refuses local MCP servers from unverified publishers.
-     It also ships only Markdown, text, JSON, YAML and images (plus the licence and
-     readme), so the copy leaves out `skills/penthera/scripts/`; a test checks both
+   - `plugin-cli/.claude-plugin/plugin.json` (`version`), `plugin-cli/skills/penthera/SKILL.md`
+     (a copy of the skill, without its scripts), plus the Agent Plugins copy
+     `plugin-cli/plugin.json`; a test keeps them equal. This is the plugin our own
+     marketplace installs. `plugin/` is another one: see "Anthropic's plugin directory" below
    - `CITATION.cff` (`version`)
    - `docs/METHODOLOGY.md` (the "How to cite" block)
    - `server.json` (`version` and `packages[0].version`) and the pins in
@@ -389,20 +418,31 @@ live once a maintainer approves it with 2FA. **Do not run `npm publish` locally.
 6. Approve the staged version with 2FA: npmjs.com → penthera → Staged Packages →
    Approve, or `npm stage list penthera` and `npm stage approve <stage-id>`.
    Check the file list and provenance before you approve.
-   Once npm serves it as `latest`, two places follow:
-   - **Anthropic's plugin directory follows the `plugin-claude-live` branch.** The
-     `Plugin live` workflow moves that branch to the newest commit on `main`
-     whose plugin skill pins the version npm serves, within the hour or
-     on the next push to `main`, and only forward. Nothing to do by hand.
-   - **The official MCP Registry** needs one publish from `main`:
-     `mcp-publisher login github`, then `mcp-publisher publish`.
+   Once npm serves it as `latest`, the official MCP Registry needs one publish
+   from `main`: `mcp-publisher login github`, then `mcp-publisher publish`.
 7. After the version is live, update every pin users copy: `penthera@<version>`
    across `README.md`, `AGENTS.md`, `docs/`, `skills/penthera/SKILL.md` and
    `llms-install.md`, the action SHA in `docs/commands/action.md` and
    `docs/examples/`, and the
    [Building in public](README.md#building-in-public) table. `ACTION_PIN` in
-   `src/cli/onboarding.js` stays on the release before `package.json`'s version,
-   so it moves in the next release. Move
-   `FROM_VERSION` in `.github/workflows/install-matrix.yml` to the new release.
+   `src/cli/onboarding.js` moves in the same pull request; a test ties it to
+   `docs/examples/pr-dependency-review.yml`.
 8. Optional: `npm run package:skill` and attach the zip to the release for
    Claude.ai uploads.
+
+### Anthropic's plugin directory
+
+`plugin/` is the plugin in Anthropic's directory. It is text only: Claude reads
+the user's code with a checklist and runs nothing. The directory refuses a
+plugin from a publisher without its Verified status when the text runs a
+little-known package, gives install steps or changes the user's machine
+(refused on 25 December 2026). So:
+
+- Keep commands, package managers, web addresses and settings file names out of
+  the text. `tests/plugin-folder.test.js` lists the words and says why.
+- It has its own version. Raise it when `plugin/` changes, not with a release. The
+  workflow fails when the folder changed and the version did not.
+- The `Plugin live` workflow moves the `plugin-claude-live` branch, which the
+  directory follows, when a merge to `main` changed `plugin/`. Each move is a new
+  version that Anthropic checks again.
+- Everything that runs the CLI belongs in `plugin-cli/`.

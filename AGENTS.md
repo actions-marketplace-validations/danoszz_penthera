@@ -60,15 +60,15 @@ site/         penthera.org
 
 ## Using Penthera from an agent
 
-Pin the version. `latest` on npm is 2.4.0, with the GitHub Actions workflow checks, the MCP server, AI mode, library mode and the agent brief.
+Pin the version. `latest` on npm is 2.6.1. `penthera .` checks code, packages and AI tool setup in one run, and a pass names what was not checked. New rules read Python, SQL text, file paths and XML parsers.
 
 | Route | Command | Read |
 |---|---|---|
-| CLI | `npx penthera@2.4.0 --repo .` | [scan](docs/commands/scan.md) |
+| CLI | `npx penthera@2.6.1 --repo .` | [scan](docs/commands/scan.md) |
 | Agent Skill | `npx skills add danoszz/penthera` | [skill](docs/commands/skill.md) |
-| MCP server | `claude mcp add penthera -- npx -y penthera@2.4.0 mcp` | [mcp](docs/commands/mcp.md) |
+| MCP server | `claude mcp add penthera -- npx -y penthera@2.6.1 mcp` | [mcp](docs/commands/mcp.md) |
 
 The MCP tools are read-only, read only inside your project, never apply fixes
-and run no shell. `scan_url` is passive and reaches only loopback or hosts the
+and run no shell. `scan_url` sends no attack payloads, `PUT`, `PATCH` or `DELETE`, and reaches only loopback or hosts the
 user listed with `--allow-host`. A redirect may also move between the apex and
 `www.`, or to a subdomain of the target, never to a sibling or a parent host.
